@@ -1,0 +1,28 @@
+# dbuild configuration file
+# Full reference: https://github.com/daemonless/dbuild
+
+build:
+  pkg_name: keycloak
+  architectures:
+    - amd64
+    - aarch64
+  variants:
+    - tag: latest
+      containerfile: Containerfile
+      default: true
+      tag_desc: "Official upstream Keycloak distribution on OpenJDK 25 (tracks latest release)."
+    - tag: pkg
+      containerfile: Containerfile.pkg
+      aliases: [pkg-quarterly]
+    - tag: pkg-latest
+      containerfile: Containerfile.pkg
+      args:
+        BASE_VERSION: "15.1-latest"
+
+cit:
+  # The default command, `kc.sh start`, refuses to run without KC_HOSTNAME,
+  # and the test passes no env, so check that Keycloak and its JVM come up.
+  mode: command
+  command: ["/daemonless/libexec/keycloak", "--version"]
+  expect_exit: 0
+  expect_output: "Keycloak [0-9]+\\.[0-9]+\\.[0-9]+"

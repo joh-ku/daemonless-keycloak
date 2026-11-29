@@ -1,0 +1,95 @@
+ARG BASE_VERSION=15.1
+ARG APP_VERSION=""
+ARG UPSTREAM_URL="https://api.github.com/repos/keycloak/keycloak/releases/latest"
+ARG UPSTREAM_JQ=".tag_name"
+
+# ---------------------------------------------------------------------------
+# Fetcher: official distribution tarball (pure Java, nothing to compile)
+# ---------------------------------------------------------------------------
+FROM ghcr.io/daemonless/base-exec:${BASE_VERSION} AS fetcher
+
+ARG APP_VERSION
+ARG UPSTREAM_URL
+ARG UPSTREAM_JQ
+
+RUN set -eux; \
+    VERSION="${APP_VERSION}"; \
+    if [ -z "${VERSION}" ]; then \
+        VERSION=$(fetch -qo - "${UPSTREAM_URL}" | jq -r "${UPSTREAM_JQ}"); \
+    fi; \
+    [ -n "${VERSION}" ] && [ "${VERSION}" != "null" ] || exit 1; \
+    DIST="https://github.com/keycloak/keycloak/releases/download/${VERSION}/keycloak-${VERSION}.tar.gz"; \
+    fetch -qo /tmp/keycloak.tar.gz "${DIST}"; \
+    fetch -qo /tmp/keycloak.tar.gz.sha1 "${DIST}.sha1"; \
+    sha1 -q -c "$(cut -c1-40 /tmp/keycloak.tar.gz.sha1)" /tmp/keycloak.tar.gz; \
+    mkdir -p /opt/keycloak; \
+    tar -xzf /tmp/keycloak.tar.gz -C /opt/keycloak --strip-components=1; \
+    rm -rf /tmp/keycloak.tar.gz /tmp/keycloak.tar.gz.sha1 /opt/keycloak/data; \
+    ln -s /data /opt/keycloak/data; \
+    printf '%s\n' "${VERSION}" > /tmp/version
+
+# ---------------------------------------------------------------------------
+# Runtime
+# ---------------------------------------------------------------------------
+FROM ghcr.io/daemonless/base-exec:${BASE_VERSION}
+
+ARG FREEBSD_ARCH=amd64
+ARG APP_VERSION
+ARG UPSTREAM_URL
+ARG UPSTREAM_JQ
+# Same JVM as net/keycloak; headless like upstream's image
+ARG PACKAGES="openjdk25-jre-headless"
+ARG HEALTHCHECK_ENDPOINT="http://127.0.0.1:9000/health/ready"
+
+# HEALTHCHECK_URL for base-exec's /healthz; the rest as in upstream's image
+ENV HEALTHCHECK_URL="${HEALTHCHECK_ENDPOINT}" \
+    LANG=en_US.UTF-8 \
+    KC_RUN_IN_CONTAINER=true
+
+LABEL org.opencontainers.image.title="{{ title }}" \
+    org.opencontainers.image.description="{{ description }}" \
+    org.opencontainers.image.source="{{ repo_url }}" \
+    org.opencontainers.image.url="{{ web_url }}" \
+    org.opencontainers.image.documentation="https://www.keycloak.org/documentation" \
+    org.opencontainers.image.licenses="Apache-2.0" \
+    org.opencontainers.image.vendor="daemonless" \
+    org.opencontainers.image.authors="daemonless" \
+    io.daemonless.category="{{ category }}" \
+    {%- if ports %}
+io.daemonless.port="{{ ports[0].port }}" \
+    {%- endif %}
+{%- if volumes %}
+io.daemonless.volumes="{{ volumes | map(attribute='path') | join(',') }}" \
+    {%- endif %}
+io.daemonless.arch="${FREEBSD_ARCH}" \
+    io.daemonless.pkg-source="source" \
+    io.daemonless.upstream-url="${UPSTREAM_URL}" \
+    io.daemonless.upstream-jq="${UPSTREAM_JQ}" \
+    io.daemonless.healthcheck-url="${HEALTHCHECK_ENDPOINT}" \
+    io.daemonless.packages="${PACKAGES}"
+
+RUN pkg update && \
+    pkg install -y ${PACKAGES} && \
+    pkg clean -ay && \
+    rm -rf /var/cache/pkg/* /var/db/pkg/repos/*
+
+# --chown here, not chown -R later: that would store the distribution twice
+COPY --chown=bsd:bsd --from=fetcher /opt/keycloak /opt/keycloak
+COPY --chmod=0644 --chown=bsd:bsd --from=fetcher /tmp/version /app/version
+
+RUN for f in kc.sh kcadm.sh kcreg.sh; do ln -s "/opt/keycloak/bin/${f}" "/usr/local/bin/${f}"; done && \
+    mkdir -p /config /data && \
+    chown bsd:bsd /config /data && \
+    chmod 0750 /config /data
+
+COPY root/ /
+RUN chmod +x /daemonless/init.d/* /daemonless/libexec/keycloak
+
+CMD ["/daemonless/libexec/keycloak"]
+
+# Same ports as upstream: HTTP, HTTPS, management
+EXPOSE 8080 8443 9000
+
+{%- if volumes %}
+VOLUME {{ volumes | map(attribute='path') | join(' ') }}
+{%- endif %}

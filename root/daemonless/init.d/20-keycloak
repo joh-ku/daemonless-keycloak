@@ -1,0 +1,19 @@
+#!/bin/sh
+# Runs as root before Keycloak starts; a failure stops the container.
+set -eu
+
+# Started as another user (podman --user): ownership is the runtime's.
+[ "$(id -u)" = 0 ] || exit 0
+
+KC_HOME=$(realpath /opt/keycloak)
+uid=$(id -u bsd)
+
+mkdir -p /data
+
+# bsd owns the home (kc.sh start builds into lib/quarkus); re-own after a PUID change.
+if [ "$(stat -f %u "${KC_HOME}/lib/quarkus")" != "${uid}" ]; then
+    echo "[keycloak] Re-owning ${KC_HOME} to bsd (uid ${uid})"
+    chown -R bsd:bsd "${KC_HOME}"
+fi
+
+chown -R bsd:bsd /data

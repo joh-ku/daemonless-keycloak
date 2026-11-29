@@ -1,0 +1,10 @@
+#!/bin/sh
+# Start Keycloak as PID 1; /init has already dropped to bsd.
+# Arguments go to kc.sh as in upstream's image; without any it runs `start`.
+set -eu
+
+export HOME=/config
+
+[ $# -gt 0 ] || set -- start
+
+exec /opt/keycloak/bin/kc.sh "$@"

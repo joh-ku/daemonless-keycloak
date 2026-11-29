@@ -1,0 +1,125 @@
+name: keycloak
+
+x-daemonless:
+  title: "Keycloak"
+  icon: ":simple-keycloak:"
+  category: "Security"
+  description: "Open source identity and access management with single sign-on, OpenID Connect, OAuth 2.0 and SAML."
+  upstream_url: "https://github.com/keycloak/keycloak"
+  web_url: "https://www.keycloak.org/"
+  freshports_url: "https://www.freshports.org/net/keycloak/"
+  user: "bsd"
+  appjail: true
+  tags: [sso, identity, oidc, oauth2, saml]
+  cli: [kc.sh, kcadm.sh, kcreg.sh]
+
+  docs:
+    env:
+      PUID: "User ID for the application process"
+      PGID: "Group ID for the application process"
+      TZ: "Timezone for the container"
+      KC_HOSTNAME:
+        desc: "Public URL of Keycloak, e.g. https://auth.example.org. Required in production mode."
+        public_url: domain
+        level: primary
+      KC_BOOTSTRAP_ADMIN_USERNAME:
+        desc: "Temporary admin user, created on the first start only"
+        level: primary
+      KC_BOOTSTRAP_ADMIN_PASSWORD:
+        desc: "Password of the temporary admin user"
+        level: primary
+      KC_HTTP_ENABLED: "Serve plain HTTP on 8080, for TLS at a reverse proxy"
+      KC_PROXY_HEADERS:
+        desc: "Trust the reverse proxy's forwarded headers: xforwarded or forwarded"
+        behind_proxy: "xforwarded"
+        level: options
+      KC_HEALTH_ENABLED: "Health endpoints on management port 9000, used by the healthcheck"
+      KC_DB:
+        desc: "Database vendor: postgres, mariadb, mysql, mssql or oracle. Default: dev-file (H2 on /data, not for production)"
+        optional: true
+        level: advanced
+      KC_DB_URL:
+        desc: "JDBC URL of the database, e.g. jdbc:postgresql://db/keycloak"
+        optional: true
+        level: advanced
+      KC_DB_USERNAME:
+        desc: "Database user"
+        optional: true
+        level: advanced
+      KC_DB_PASSWORD:
+        desc: "Database password"
+        optional: true
+        level: advanced
+      JAVA_OPTS_KC_HEAP:
+        desc: "JVM heap options, e.g. -Xms512m -Xmx1g. Default: 70% of the host's RAM"
+        optional: true
+        level: advanced
+    volumes:
+      /config: "Home directory; set KC_CONFIG_FILE=/config/keycloak.conf to use a config file"
+      /data: "Keycloak data directory: H2 database (without KC_DB) and import/ for --import-realm"
+    ports:
+      8080: "HTTP (KC_HTTP_ENABLED=true)"
+
+  notes: |
+    ## Commands
+
+    As in the official image, the container command goes to `kc.sh`. Without
+    one it runs `start` (production mode). Use `command: ["kc.sh", "start-dev"]`
+    to try Keycloak in development mode.
+
+    ## Reverse proxy and TLS
+
+    The example serves HTTP on 8080 behind a TLS-terminating reverse proxy.
+    For TLS in Keycloak itself, drop `KC_HTTP_ENABLED`, set
+    `KC_HTTPS_CERTIFICATE_FILE` and `KC_HTTPS_CERTIFICATE_KEY_FILE`, and
+    publish 8443.
+
+    ## Database
+
+    Without `KC_DB`, Keycloak uses an H2 file database on `/data`, which is
+    not supported in production. Set `KC_DB`, `KC_DB_URL`, `KC_DB_USERNAME`
+    and `KC_DB_PASSWORD` for PostgreSQL or MariaDB.
+
+    ## Memory
+
+    All variants run OpenJDK 25. The JVM can't see jail memory limits on
+    FreeBSD, so the default heap is 70% of the host's RAM. Set
+    `JAVA_OPTS_KC_HEAP` (e.g. `-Xms512m -Xmx1g`) on shared hosts.
+
+services:
+  keycloak:
+    image: ghcr.io/daemonless/keycloak:latest
+    container_name: keycloak
+    # "always", not "unless-stopped": FreeBSD's podman rc.d only auto-starts
+    # containers with restart-policy=always at boot (needs podman_enable=YES).
+    restart: always
+
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=UTC
+      - KC_HOSTNAME=
+      - KC_BOOTSTRAP_ADMIN_USERNAME=admin
+      - KC_BOOTSTRAP_ADMIN_PASSWORD=
+      - KC_HTTP_ENABLED=true
+      - KC_PROXY_HEADERS=xforwarded
+      - KC_HEALTH_ENABLED=true
+      # - KC_DB=postgres
+      # - KC_DB_URL=jdbc:postgresql://db/keycloak
+      # - KC_DB_USERNAME=keycloak
+      # - KC_DB_PASSWORD=
+      # - JAVA_OPTS_KC_HEAP=-Xms512m -Xmx1g
+
+    volumes:
+      - /containers/keycloak/config:/config
+      - /containers/keycloak/data:/data
+
+    ports:
+      - "8080:8080"
+
+    healthcheck:
+      test: ["CMD-SHELL", "/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
